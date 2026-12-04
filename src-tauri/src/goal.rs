@@ -30,6 +30,9 @@ impl Goal {
             status: GoalStatus::Active,
         }
     }
+    pub fn update_price(&mut self, new_price_rub: f64) {
+        self.price_rub = new_price_rub;
+    }
     pub fn remaining_rub(&self, rate_usd: f64, rate_eur: f64) -> f64 {
         let total_saved: f64 =
             self.saved_rub + (self.saved_eur * rate_eur) + (self.saved_usd * rate_usd);

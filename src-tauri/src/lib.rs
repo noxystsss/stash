@@ -15,25 +15,67 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+fn find_goal<'a>(goals: &'a [Goal], query: &str) -> Option<&'a Goal> {
+    goals.iter().find(|g| g.name.contains(query))
+}
 
 #[tauri::command]
 fn calculate_goal(monthly: f64) -> String {
-    let price = Goal::new(
-        String::from("Полная стоимость сетапа"),
-        245_045.0,
-        17_000.0,
-        200.0,
-        300.0,
-    );
+    let mut goals: Vec<Goal> = Vec::new();
+    goals.push(Goal::new(
+        String::from("RX 9070XT"),
+        147_000.0,
+        0.0,
+        0.0,
+        0.0,
+    ));
+    goals.push(Goal::new(
+        String::from("Rainy 75 lite"),
+        6_000.0,
+        0.0,
+        0.0,
+        0.0,
+    ));
+    goals.push(Goal::new(
+        String::from("G PRO X SUPERLIGHT 2"),
+        9_000.0,
+        0.0,
+        0.0,
+        0.0,
+    ));
+    goals.push(Goal::new(
+        String::from("Ковер StRoGo"),
+        5_000.0,
+        0.0,
+        0.0,
+        0.0,
+    ));
+    goals.push(Goal::new(
+        String::from("Asus ROG STRIX XG27AQDMES"),
+        44_000.0,
+        0.0,
+        0.0,
+        0.0,
+    ));
+    goals.push(Goal::new(
+        String::from("DEEPCOOL LE360 WH V2"),
+        6_500.0,
+        0.0,
+        0.0,
+        0.0,
+    ));
+    let mut total_left = 0.0;
+    for goal in &goals {
+        total_left += goal.remaining_rub(82.0, 90.0);
+    }
+    let mut goal_info = String::from("Цель не найдена");
+    if let Some(found) = find_goal(&goals, "RX 9070XT") {
+        goal_info = format!("Цель: {} (статус: {:?})", found.name, found.status);
+    }
 
-    let remaining_rub = price.remaining_rub(82.0, 90.0);
-
-    println!("Осталось: {:.2} ₽", remaining_rub);
-
-    // .max(0.0) защищает от отрицательных чисел, .ceil() округляет дробь вверх
-    let months = (remaining_rub.max(0.0) / monthly).ceil() as u32;
+    let months = (total_left.max(0.0) / monthly).ceil() as u32;
     format!(
-        "Цель: {} (Статус: {:?}) | Осталось накопить: {:.2} ₽ (срок: {} мес.)",
-        price.name, price.status, remaining_rub, months
+        "{} | Общий остаток: {:.2} ₽ (срок: {} мес.)",
+        goal_info, total_left, months
     )
 }
