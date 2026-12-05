@@ -1,6 +1,6 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod goal;
-use goal::{Goal, GoalStatus};
+use goal::Goal;
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -20,7 +20,10 @@ fn find_goal<'a>(goals: &'a [Goal], query: &str) -> Option<&'a Goal> {
 }
 
 #[tauri::command]
-fn calculate_goal(monthly: f64) -> String {
+fn calculate_goal(monthly: f64) -> Result<String, String> {
+    if monthly <= 0.0 {
+        return Err(String::from("Ежемесячный взнос должен быть больше нуля"));
+    }
     let mut goals: Vec<Goal> = Vec::new();
     goals.push(Goal::new(
         String::from("RX 9070XT"),
@@ -74,8 +77,8 @@ fn calculate_goal(monthly: f64) -> String {
     }
 
     let months = (total_left.max(0.0) / monthly).ceil() as u32;
-    format!(
+    Ok(format!(
         "{} | Общий остаток: {:.2} ₽ (срок: {} мес.)",
         goal_info, total_left, months
-    )
+    ))
 }

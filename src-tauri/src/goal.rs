@@ -30,8 +30,12 @@ impl Goal {
             status: GoalStatus::Active,
         }
     }
-    pub fn update_price(&mut self, new_price_rub: f64) {
-        self.price_rub = new_price_rub;
+    pub fn update_price(&mut self, new_price_rub: f64) -> Result<(), String> {
+        if new_price_rub <= 0.0 {
+            Err(String::from("Цена должна быть больше нуля"))
+        } else {
+            Ok(self.price_rub = new_price_rub)
+        }
     }
     pub fn remaining_rub(&self, rate_usd: f64, rate_eur: f64) -> f64 {
         let total_saved: f64 =
