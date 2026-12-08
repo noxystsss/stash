@@ -1,9 +1,15 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod goal;
+mod parser;
+
 use goal::Goal;
-use serde::Deserialize;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::State;
+use std::time::Duration;
+use tauri::{Manager, State};
+
 #[derive(Deserialize)]
 struct CbrResponse {
     #[serde(rename = "Valute")]
@@ -24,111 +30,353 @@ struct CurrencyItem {
     value: f64,
 }
 
-// Получаем актуальные курсы ЦБ РФ в рублях
-async fn fetch_rates() -> Result<(f64, f64), String> {
-    let url = "https://cbr-xml-daily.ru/daily_json.js";
-    let response = reqwest::get(url).await.map_err(|e| e.to_string())?;
+#[derive(Serialize, Deserialize)]
+struct PersistedData {
+    goals: Vec<Goal>,
+    last_rates: (f64, f64),
+}
+
+impl Default for PersistedData {
+    fn default() -> Self {
+        Self {
+            goals: Vec::new(),
+            last_rates: (82.0, 90.0),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct StatusBarSummary {
+    total_goals: usize,
+    active_goals: usize,
+    total_target_rub: f64,
+    total_saved_rub: f64,
+    overall_percent: f64,
+    usd_rate: f64,
+    eur_rate: f64,
+}
+
+#[derive(Serialize)]
+struct CalculationResult {
+    total_goals: usize,
+    remaining_rub: f64,
+    months_needed: u32,
+    is_over_ten_years: bool,
+    usd_rate: f64,
+    eur_rate: f64,
+    is_cached_rates: bool,
+}
+
+fn load_from_disk(path: &Path) -> PersistedData {
+    let Ok(content) = fs::read_to_string(path) else {
+        return PersistedData::default();
+    };
+
+    match serde_json::from_str(&content) {
+        Ok(data) => data,
+        Err(_) => {
+            let backup_path = path.with_extension("json.bak");
+            let _ = fs::copy(path, backup_path);
+            PersistedData::default()
+        }
+    }
+}
+
+async fn save_to_disk_async(
+    path: PathBuf,
+    goals: Vec<Goal>,
+    last_rates: (f64, f64),
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let data = PersistedData { goals, last_rates };
+        let json = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
+        fs::write(path, json).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+async fn fetch_rates(client: &Client) -> Result<(f64, f64), String> {
+    let url = "https://www.cbr-xml-daily.ru/daily_json.js";
+    let response = client.get(url).send().await.map_err(|e| e.to_string())?;
     let data: CbrResponse = response.json().await.map_err(|e| e.to_string())?;
 
     Ok((data.valute.usd.value, data.valute.eur.value))
 }
 
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+struct AppState {
+    goals: Mutex<Vec<Goal>>,
+    last_rates: Mutex<(f64, f64)>,
+    data_path: PathBuf,
+    http_client: Client,
 }
+
 #[tauri::command]
-fn add_goal(state: State<'_, AppState>, name: String, price_rub: f64) -> Result<String, String> {
+fn get_goals(state: State<'_, AppState>) -> Result<Vec<Goal>, String> {
+    let goals = state.goals.lock().map_err(|e| e.to_string())?;
+    Ok(goals.clone())
+}
+
+#[tauri::command]
+fn get_status_summary(state: State<'_, AppState>) -> Result<StatusBarSummary, String> {
+    let goals = state.goals.lock().map_err(|e| e.to_string())?;
+    let rates = state.last_rates.lock().map_err(|e| e.to_string())?;
+
+    let total_goals = goals.len();
+    let active_goals = goals
+        .iter()
+        .filter(|g| g.status == goal::GoalStatus::Active)
+        .count();
+
+    let mut total_target_rub = 0.0;
+    let mut total_saved_rub = 0.0;
+
+    for g in goals.iter() {
+        total_target_rub += g.price_rub;
+        let left = g.remaining_rub(rates.0, rates.1);
+        total_saved_rub += (g.price_rub - left).max(0.0);
+    }
+
+    let overall_percent = if total_target_rub > 0.0 {
+        ((total_saved_rub / total_target_rub) * 100.0).min(100.0)
+    } else {
+        0.0
+    };
+
+    Ok(StatusBarSummary {
+        total_goals,
+        active_goals,
+        total_target_rub,
+        total_saved_rub,
+        overall_percent,
+        usd_rate: rates.0,
+        eur_rate: rates.1,
+    })
+}
+
+#[tauri::command]
+async fn add_goal(
+    state: State<'_, AppState>,
+    name: String,
+    price_rub: f64,
+) -> Result<String, String> {
     if price_rub <= 0.0 {
         return Err(String::from("Цена должна быть больше нуля"));
     }
-    // блокируем mutex, чтобы безопасно получить изменяемый доступ к списку целей
-    let mut goals = state.goals.lock().map_err(|e| e.to_string())?;
-    goals.push(Goal::new(name.clone(), price_rub, 0.0, 0.0, 0.0));
+
+    let (goals_snapshot, rates_snapshot, count) = {
+        let mut goals = state.goals.lock().map_err(|e| e.to_string())?;
+        let rates = state.last_rates.lock().map_err(|e| e.to_string())?;
+        goals.push(Goal::new(name.clone(), price_rub, 0.0, 0.0, 0.0));
+        (goals.clone(), *rates, goals.len())
+    };
+
+    save_to_disk_async(state.data_path.clone(), goals_snapshot, rates_snapshot).await?;
+
     Ok(format!(
-        "Цель '{}' ({:.0}) ₽ добавлена! Всего целей: {}",
-        name,
-        price_rub,
-        goals.len()
+        "Цель '{}' ({:.0} ₽) добавлена! Всего целей: {}",
+        name, price_rub, count
     ))
 }
+
 #[tauri::command]
-fn deposit_goal(
+async fn deposit_goal(
     state: State<'_, AppState>,
-    name: String,
-    amount_rub: f64,
+    id: String,
+    amount: f64,
+    currency: String,
 ) -> Result<String, String> {
-    if amount_rub <= 0.0 {
+    if amount <= 0.0 {
         return Err(String::from("Сумма пополнения должна быть больше нуля"));
     }
 
-    let mut goals = state.goals.lock().map_err(|e| e.to_string())?;
+    let (goals_snapshot, rates_snapshot, status_msg) = {
+        let mut goals = state.goals.lock().map_err(|e| e.to_string())?;
+        let rates = state.last_rates.lock().map_err(|e| e.to_string())?;
 
-    // Ищем цель по имени в изменяемом итераторе
-    let goal = goals
-        .iter_mut()
-        .find(|g| g.name == name)
-        .ok_or_else(|| format!("Цель '{}' не найдена", name))?;
+        let goal = goals
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or_else(|| String::from("Цель не найдена"))?;
 
-    // Пополняем копилку (используем метод из goal.rs!)
-    goal.add_funds(amount_rub, 0.0, 0.0);
+        goal.add_funds(amount, &currency, rates.0, rates.1)?;
+        let msg = format!(
+            "Пополнено на {:.2} {}! Статус цели '{}': {:?}",
+            amount,
+            currency.to_uppercase(),
+            goal.name,
+            goal.status
+        );
+        (goals.clone(), *rates, msg)
+    };
 
+    save_to_disk_async(state.data_path.clone(), goals_snapshot, rates_snapshot).await?;
+    Ok(status_msg)
+}
+
+#[tauri::command]
+async fn update_goal_price(
+    state: State<'_, AppState>,
+    id: String,
+    new_price_rub: f64,
+) -> Result<String, String> {
+    let (goals_snapshot, rates_snapshot, goal_name) = {
+        let mut goals = state.goals.lock().map_err(|e| e.to_string())?;
+        let rates = state.last_rates.lock().map_err(|e| e.to_string())?;
+
+        let goal = goals
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or_else(|| String::from("Цель не найдена"))?;
+
+        goal.update_price(new_price_rub)?;
+        let goal_name = goal.name.clone();
+        (goals.clone(), *rates, goal_name)
+    };
+
+    save_to_disk_async(state.data_path.clone(), goals_snapshot, rates_snapshot).await?;
     Ok(format!(
-        "Пополнено на {:.0} ₽! Статус цели '{}': {:?}",
-        amount_rub, goal.name, goal.status
+        "Цена цели '{}' обновлена: {:.0} ₽",
+        goal_name, new_price_rub
     ))
 }
 
-//общее состояние приложения, живущее в памяти все время работы проги
-struct AppState {
-    goals: Mutex<Vec<Goal>>,
+#[tauri::command]
+async fn refresh_goal_price_by_url(
+    state: State<'_, AppState>,
+    id: String,
+    url: String,
+) -> Result<String, String> {
+    let parsed_price = parser::fetch_price_from_url(&state.http_client, &url).await?;
+
+    let (goals_snapshot, rates_snapshot, goal_name) = {
+        let mut goals = state.goals.lock().map_err(|e| e.to_string())?;
+        let rates = state.last_rates.lock().map_err(|e| e.to_string())?;
+
+        let goal = goals
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or_else(|| String::from("Цель не найдена"))?;
+
+        goal.update_price(parsed_price)?;
+        let goal_name = goal.name.clone();
+        (goals.clone(), *rates, goal_name)
+    };
+
+    save_to_disk_async(state.data_path.clone(), goals_snapshot, rates_snapshot).await?;
+    Ok(format!(
+        "Цена '{}' обновлена с сайта: {:.0} ₽",
+        goal_name, parsed_price
+    ))
+}
+
+#[tauri::command]
+async fn delete_goal(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    let (goals_snapshot, rates_snapshot) = {
+        let mut goals = state.goals.lock().map_err(|e| e.to_string())?;
+        let rates = state.last_rates.lock().map_err(|e| e.to_string())?;
+
+        let prev_len = goals.len();
+        goals.retain(|g| g.id != id);
+
+        if goals.len() == prev_len {
+            return Err(String::from("Цель не найдена"));
+        }
+        (goals.clone(), *rates)
+    };
+
+    save_to_disk_async(state.data_path.clone(), goals_snapshot, rates_snapshot).await?;
+    Ok(String::from("Цель удалена"))
+}
+
+#[tauri::command]
+async fn calculate_goal(
+    state: State<'_, AppState>,
+    monthly: f64,
+) -> Result<CalculationResult, String> {
+    if monthly <= 0.0 {
+        return Err(String::from("Ежемесячный взнос должен быть больше нуля"));
+    }
+
+    let fetched = fetch_rates(&state.http_client).await;
+
+    let (usd_rate, eur_rate, is_cached, goals_snapshot, should_save) = {
+        let goals = state.goals.lock().map_err(|e| e.to_string())?;
+        let mut cached_rates = state.last_rates.lock().map_err(|e| e.to_string())?;
+
+        let (usd, eur, cached_flag, save_flag) = match fetched {
+            Ok((u, e)) => {
+                *cached_rates = (u, e);
+                (u, e, false, true)
+            }
+            Err(_) => (cached_rates.0, cached_rates.1, true, false),
+        };
+
+        (usd, eur, cached_flag, goals.clone(), save_flag)
+    };
+
+    if should_save {
+        let _ = save_to_disk_async(
+            state.data_path.clone(),
+            goals_snapshot.clone(),
+            (usd_rate, eur_rate),
+        )
+        .await;
+    }
+
+    let mut total_left = 0.0;
+    for goal in goals_snapshot.iter() {
+        total_left += goal.remaining_rub(usd_rate, eur_rate);
+    }
+
+    let months = (total_left.max(0.0) / monthly).ceil() as u32;
+
+    Ok(CalculationResult {
+        total_goals: goals_snapshot.len(),
+        remaining_rub: total_left,
+        months_needed: months,
+        is_over_ten_years: months > 120,
+        usd_rate,
+        eur_rate,
+        is_cached_rates: is_cached,
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .manage(AppState {
-            goals: Mutex::new(Vec::new()),
+        .setup(|app| {
+            let app_dir = app
+                .path()
+                .app_data_dir()
+                .expect("не удалось получить папку данных приложения");
+            fs::create_dir_all(&app_dir).ok();
+
+            let data_path = app_dir.join("stash_data.json");
+            let initial_data = load_from_disk(&data_path);
+            let http_client = Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .expect("не удалось создать HTTP-клиент");
+            app.manage(AppState {
+                goals: Mutex::new(initial_data.goals),
+                last_rates: Mutex::new(initial_data.last_rates),
+                data_path,
+                http_client,
+            });
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            greet,
-            calculate_goal,
+            get_goals,
+            get_status_summary,
             add_goal,
-            deposit_goal
+            deposit_goal,
+            update_goal_price,
+            refresh_goal_price_by_url,
+            delete_goal,
+            calculate_goal
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
-}
-
-#[tauri::command]
-fn calculate_goal(state: State<'_, AppState>, monthly: f64) -> Result<String, String> {
-    if monthly <= 0.0 {
-        return Err(String::from("Ежемесячный взнос должен быть больше нуля"));
-    }
-    let goals = state.goals.lock().map_err(|e| e.to_string())?;
-    if goals.is_empty() {
-        return Ok(String::from(
-            "Список целей пока пуст. Добавьте первую цель!",
-        ));
-    }
-
-    // суммируем оставшуюся сумму по всем целям в рублях с учетом курсов валют
-    let mut total_left = 0.0;
-    for goal in goals.iter() {
-        total_left += goal.remaining_rub(82.0, 90.0);
-    }
-
-    let goal_info = format!("Всего целей: {}", goals.len());
-    let months = (total_left.max(0.0) / monthly).ceil() as u32;
-    let time_info = if months > 120 {
-        String::from("срок: более 10 лет (увеличьте темп)")
-    } else {
-        format!("срок: {} мес.", months)
-    };
-
-    Ok(format!(
-        "{} | Общий остаток: {:.2} ₽ ({})",
-        goal_info, total_left, time_info
-    ))
 }
