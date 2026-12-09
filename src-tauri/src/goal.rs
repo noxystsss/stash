@@ -44,11 +44,13 @@ impl Goal {
             Ok(self.price_rub = new_price_rub)
         }
     }
+
     pub fn remaining_rub(&self, rate_usd: f64, rate_eur: f64) -> f64 {
         let total_saved: f64 =
             self.saved_rub + (self.saved_eur * rate_eur) + (self.saved_usd * rate_usd);
-        (self.price_rub - total_saved).max(0.0) // осталось накопить в рублях
+        (self.price_rub - total_saved).max(0.0)
     }
+
     pub fn add_funds(
         &mut self,
         amount: f64,
@@ -68,6 +70,45 @@ impl Goal {
         }
         Ok(())
     }
+
+    pub fn withdraw_funds(
+        &mut self,
+        amount: f64,
+        currency: &str,
+        rate_usd: f64,
+        rate_eur: f64,
+    ) -> Result<(), String> {
+        if amount <= 0.0 {
+            return Err(String::from("Сумма снятия должна быть больше нуля"));
+        }
+
+        match currency.to_uppercase().as_str() {
+            "RUB" => {
+                if self.saved_rub < amount {
+                    return Err(String::from("Недостаточно RUB на балансе цели"));
+                }
+                self.saved_rub -= amount;
+            }
+            "USD" => {
+                if self.saved_usd < amount {
+                    return Err(String::from("Недостаточно USD на балансе цели"));
+                }
+                self.saved_usd -= amount;
+            }
+            "EUR" => {
+                if self.saved_eur < amount {
+                    return Err(String::from("Недостаточно EUR на балансе цели"));
+                }
+                self.saved_eur -= amount;
+            }
+            _ => return Err(format!("Неподдерживаемая валюта: {}", currency)),
+        }
+
+        if self.remaining_rub(rate_usd, rate_eur) > 0.0 {
+            self.status = GoalStatus::Active;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -75,12 +116,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_add_funds_completes_goal() {
+    fn test_add_and_withdraw_funds() {
         let mut goal = Goal::new(String::from("Rainy 75 Lite"), 6_000.0, 1_000.0, 0.0, 0.0);
         assert_eq!(goal.status, GoalStatus::Active);
 
         goal.add_funds(5_000.0, "RUB", 82.0, 90.0).unwrap();
         assert_eq!(goal.remaining_rub(82.0, 90.0), 0.0);
         assert_eq!(goal.status, GoalStatus::Completed);
+
+        goal.withdraw_funds(1_500.0, "RUB", 82.0, 90.0).unwrap();
+        assert_eq!(goal.remaining_rub(82.0, 90.0), 1_500.0);
+        assert_eq!(goal.status, GoalStatus::Active);
     }
 }
