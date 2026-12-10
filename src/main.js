@@ -5,10 +5,14 @@ let currentLang = "ru";
 const i18n = {
   ru: {
     newGoalTitle: "Новая цель",
+    goalNamePlaceholder: "Название (например, CS2 Ice Set)",
+    goalPricePlaceholder: "Цена в ₽",
     addBtn: "Добавить цель",
     calcTitle: "Прогноз срока и курс ЦБ",
+    monthlyPlaceholder: "Взнос в мес. ₽ (пусто = авто по среднему)",
     calcBtn: "Рассчитать срок",
     depositBtn: "Пополнить",
+    withdrawBtn: "Снять",
     parseUrlBtn: "По ссылке",
     deleteBtn: "Удалить",
     completed: "Выполнено",
@@ -18,10 +22,14 @@ const i18n = {
   },
   en: {
     newGoalTitle: "New Goal",
+    goalNamePlaceholder: "Title (e.g. CS2 Ice Set)",
+    goalPricePlaceholder: "Price in RUB",
     addBtn: "Add Goal",
     calcTitle: "Timeline & CBR Rates",
+    monthlyPlaceholder: "Monthly RUB (empty = auto average)",
     calcBtn: "Calculate",
     depositBtn: "Deposit",
+    withdrawBtn: "Withdraw",
     parseUrlBtn: "From URL",
     deleteBtn: "Delete",
     completed: "Completed",
@@ -45,7 +53,12 @@ function applyLanguage() {
     const key = el.getAttribute("data-i18n");
     if (dict[key]) el.textContent = dict[key];
   });
-  document.getElementById("lang-toggle").textContent = currentLang === "ru" ? "EN" : "RU";
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-placeholder");
+    if (dict[key]) el.setAttribute("placeholder", dict[key]);
+  });
+  document.getElementById("lang-toggle").textContent =
+    currentLang === "ru" ? "EN" : "RU";
 }
 
 async function refreshUI() {
@@ -55,7 +68,6 @@ async function refreshUI() {
       invoke("get_status_summary"),
     ]);
 
-    // Обновляем статус-бар внизу окна
     document.getElementById("status-left").textContent =
       currentLang === "ru"
         ? `Целей: ${summary.total_goals} (активных: ${summary.active_goals})`
@@ -69,7 +81,6 @@ async function refreshUI() {
     document.getElementById("status-right").textContent =
       `ЦБ РФ: 1$ = ${summary.usd_rate.toFixed(2)} ₽ • 1€ = ${summary.eur_rate.toFixed(2)} ₽`;
 
-    // Отрисовка карточек целей
     const list = document.getElementById("goals-list");
     const dict = i18n[currentLang];
 
@@ -81,7 +92,9 @@ async function refreshUI() {
     list.innerHTML = goals
       .map((g) => {
         const savedRub =
-          g.saved_rub + g.saved_usd * summary.usd_rate + g.saved_eur * summary.eur_rate;
+          g.saved_rub +
+          g.saved_usd * summary.usd_rate +
+          g.saved_eur * summary.eur_rate;
         const pct = Math.min(100, (savedRub / g.price_rub) * 100);
         const isDone = g.status === "Completed";
 
@@ -107,6 +120,7 @@ async function refreshUI() {
                 <option value="EUR">EUR</option>
               </select>
               <button class="btn-primary btn-dep" data-id="${g.id}">${dict.depositBtn}</button>
+              <button class="btn-secondary btn-withdraw" data-id="${g.id}">${dict.withdrawBtn}</button>
             </div>
             <div class="row-inline">
               <input type="url" class="url-input" placeholder="${dict.urlPlaceholder}" />
@@ -131,23 +145,27 @@ window.addEventListener("DOMContentLoaded", () => {
     refreshUI();
   });
 
-  document.getElementById("add-goal-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const name = document.getElementById("goal-name").value.trim();
-    const priceRub = parseFloat(document.getElementById("goal-price").value);
-    try {
-      const msg = await invoke("add_goal", { name, priceRub });
-      showToast(msg);
-      e.target.reset();
-      await refreshUI();
-    } catch (err) {
-      showToast(String(err), true);
-    }
-  });
+  document
+    .getElementById("add-goal-form")
+    .addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const name = document.getElementById("goal-name").value.trim();
+      const priceRub = parseFloat(document.getElementById("goal-price").value);
+      try {
+        const msg = await invoke("add_goal", { name, priceRub });
+        showToast(msg);
+        e.target.reset();
+        await refreshUI();
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    });
 
   document.getElementById("calc-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const monthly = parseFloat(document.getElementById("monthly-input").value);
+    const rawVal = document.getElementById("monthly-input").value.trim();
+    const monthly = rawVal === "" ? null : parseFloat(rawVal);
+
     try {
       const res = await invoke("calculate_goal", { monthly });
       const warn = res.is_cached_rates
@@ -155,16 +173,26 @@ window.addEventListener("DOMContentLoaded", () => {
           ? " ⚠️ Офлайн-кеш"
           : " ⚠️ Offline cache"
         : "";
-      const timeStr = res.is_over_ten_years
+      const paceTag = res.is_auto_pace
         ? currentLang === "ru"
-          ? "> 10 лет"
-          : "> 10 years"
-        : `${res.months_needed} ${currentLang === "ru" ? "мес." : "mo."}`;
+          ? ` (авто: ${res.effective_monthly_rub.toFixed(0)} ₽/мес)`
+          : ` (auto: ${res.effective_monthly_rub.toFixed(0)} ₽/mo)`
+        : "";
+      const timeStr =
+        res.effective_monthly_rub <= 0
+          ? currentLang === "ru"
+            ? "нет пополнений"
+            : "no deposits yet"
+          : res.is_over_ten_years
+            ? currentLang === "ru"
+              ? "> 10 лет"
+              : "> 10 years"
+            : `${res.months_needed} ${currentLang === "ru" ? "мес." : "mo."}`;
 
       document.getElementById("calc-output").textContent =
         currentLang === "ru"
-          ? `Остаток: ${res.remaining_rub.toFixed(0)} ₽ • Срок: ${timeStr}${warn}`
-          : `Remaining: ${res.remaining_rub.toFixed(0)} ₽ • Time: ${timeStr}${warn}`;
+          ? `Остаток: ${res.remaining_rub.toFixed(0)} ₽ • Срок: ${timeStr}${paceTag}${warn}`
+          : `Remaining: ${res.remaining_rub.toFixed(0)} ₽ • Time: ${timeStr}${paceTag}${warn}`;
 
       await refreshUI();
     } catch (err) {
@@ -182,6 +210,18 @@ window.addEventListener("DOMContentLoaded", () => {
       const currency = card.querySelector(".dep-curr").value;
       try {
         const msg = await invoke("deposit_goal", { id, amount, currency });
+        showToast(msg);
+        await refreshUI();
+      } catch (err) {
+        showToast(String(err), true);
+      }
+    }
+
+    if (e.target.classList.contains("btn-withdraw")) {
+      const amount = parseFloat(card.querySelector(".dep-amount").value);
+      const currency = card.querySelector(".dep-curr").value;
+      try {
+        const msg = await invoke("withdraw_goal", { id, amount, currency });
         showToast(msg);
         await refreshUI();
       } catch (err) {
