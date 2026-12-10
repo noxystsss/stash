@@ -51,7 +51,7 @@ fn extract_price_from_html(html: &str) -> Option<f64> {
         }
     }
 
-    None
+    extract_price_from_json_text(html)
 }
 
 /// Загружает страницу по URL и возвращает актуальную цену товара в рублях
@@ -89,4 +89,30 @@ pub async fn fetch_price_from_url(client: &Client, url: &str) -> Result<f64, Str
     extract_price_from_html(&html).ok_or_else(|| {
         String::from("Цена не найдена в разметке страницы (возможно, защита от ботов). Обновите цену вручную")
     })
+}
+
+fn extract_price_from_json_text(text: &str) -> Option<f64> {
+    let keys = [r#""finalPrice""#, r#""salePrice""#, r#""price""#];
+    for key in keys {
+        let mut search_start = 0;
+        while let Some(pos) = text[search_start..].find(key) {
+            let after_key = search_start + pos + key.len();
+            let slice = &text[after_key..text.len().min(after_key + 40)];
+            if let Some(colon_idx) = slice.find(':') {
+                let raw_val = slice[colon_idx + 1..].trim_start().trim_start_matches('"');
+                let num_str: String = raw_val
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+                    .map(|c| if c == ',' { '.' } else { c })
+                    .collect();
+                if let Ok(val) = num_str.parse::<f64>() {
+                    if val >= 10.0 {
+                        return Some(val);
+                    }
+                }
+            }
+            search_start = after_key;
+        }
+    }
+    None
 }

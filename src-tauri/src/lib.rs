@@ -483,7 +483,8 @@ pub fn run() {
             let data_path = app_dir.join("stash_data.json");
             let initial_data = load_from_disk(&data_path);
             let http_client = Client::builder()
-                .timeout(Duration::from_secs(5))
+                .cookie_store(true)
+                .timeout(Duration::from_secs(6))
                 .build()
                 .expect("не удалось создать HTTP-клиент");
             app.manage(AppState {
