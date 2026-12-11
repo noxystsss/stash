@@ -150,7 +150,7 @@ async fn save_to_disk_atomic(
 }
 
 async fn fetch_rates(client: &Client) -> Result<(f64, f64), String> {
-    let url = "https://cbr-xml-daily.ru";
+    let url = "https://cbr-xml-daily.ru/daily_json.js";
     let response = client.get(url).send().await.map_err(|e| e.to_string())?;
     let data: CbrResponse = response.json().await.map_err(|e| e.to_string())?;
 
