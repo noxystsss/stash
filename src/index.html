@@ -1,59 +1,239 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ru">
 
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
   <title>stash</title>
-  <link rel="stylesheet" href="styles.css" />
-  <script type="module" src="/main.js" defer></script>
+  <link rel="stylesheet" href="styles.css">
 </head>
 
 <body>
-  <div class="app-shell">
-    <header class="topbar">
-      <div class="brand">
-        <span class="dot"></span>
-        <h1>stash</h1>
+  ​
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#8f84ff" />
+        <stop offset="1" stop-color="#5ce1c8" />
+      </linearGradient>
+      <symbol id="i-plus" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14" />
+      </symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24">
+        <path d="M5 12h14" />
+      </symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24">
+        <path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" />
+      </symbol>
+      <symbol id="i-link" viewBox="0 0 24 24">
+        <path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" />
+      </symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3" />
+      </symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24">
+        <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" />
+      </symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24">
+        <path d="M17.5 19a4.5 4.5 0 0 0 0-9 6 6 0 0 0-11.7 1.5A4 4 0 0 0 6.5 19z" />
+      </symbol>
+      <symbol id="i-up" viewBox="0 0 24 24">
+        <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
+      </symbol>
+      <symbol id="i-down" viewBox="0 0 24 24">
+        <path d="M12 4v12M7 11l5 5 5-5M4 20h16" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24">
+        <path d="M5 12l5 5 9-10" />
+      </symbol>
+      <symbol id="i-x" viewBox="0 0 24 24">
+        <path d="M6 6l12 12M18 6L6 18" />
+      </symbol>
+      <symbol id="i-trend" viewBox="0 0 24 24">
+        <path d="M3 17l6-6 4 4 8-8M15 7h6v6" />
+      </symbol>
+      <symbol id="i-target" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" />
+        <circle cx="12" cy="12" r="5" />
+        <circle cx="12" cy="12" r="1" />
+      </symbol>
+    </defs>
+  </svg>
+  ​
+  <header class="topbar">
+    <div class="wrap bar-in">
+      <div class="logo"><span class="mark"></span>stash</div>
+      <div class="bar-actions">
+        <div class="seg lang" role="group" aria-label="Language">
+          <button type="button" data-lang="ru">RU</button>
+          <button type="button" data-lang="en">EN</button>
+        </div>
+        <button type="button" class="btn ghost" id="openSync"><svg class="ic">
+            <use href="#i-cloud" />
+          </svg><span data-i18n="sync"></span></button>
+        <button type="button" class="btn primary" id="openAdd"><svg class="ic">
+            <use href="#i-plus" />
+          </svg><span data-i18n="new_goal"></span></button>
       </div>
-      <button id="lang-toggle" class="btn-ghost" type="button">EN</button>
-    </header>
-
-    <main class="content">
-      <section class="panel grid-two">
-        <form id="add-goal-form" class="card-form">
-          <h2 data-i18n="newGoalTitle">Новая цель</h2>
-          <input id="goal-name" type="text" data-i18n-placeholder="goalNamePlaceholder"
-            placeholder="Название (например, CS2 Ice Set)" required />
-          <input id="goal-price" type="number" step="0.01" min="1" data-i18n-placeholder="goalPricePlaceholder"
-            placeholder="Цена в ₽" required />
-          <button type="submit" class="btn-primary" data-i18n="addBtn">
-            Добавить цель
-          </button>
+    </div>
+  </header>
+  ​
+  <main class="wrap">
+    <section class="top">
+      <div class="panel hero">
+        <p class="muted" data-i18n="saved_so_far"></p>
+        <div class="big" id="heroTotal">0 ₽</div>
+        <p class="muted" id="heroSub"></p>
+        <div class="bar lg"><i id="heroBar" style="--p:0"></i></div>
+        <div class="hero-foot"><b id="heroPct">0%</b><span class="chip" id="heroRates"></span></div>
+      </div>
+      ​
+      <div class="panel forecast">
+        <h2><svg class="ic">
+            <use href="#i-trend" />
+          </svg><span data-i18n="forecast_title"></span></h2>
+        <form id="calcForm" class="row">
+          <label class="field grow"><span data-i18n="monthly_label"></span>
+            <input id="monthly" inputmode="decimal" autocomplete="off" data-i18n-ph="monthly_ph">
+          </label>
+          <button class="btn soft" type="submit" id="calcBtn"><span data-i18n="calc"></span></button>
         </form>
-
-        <form id="calc-form" class="card-form">
-          <h2 data-i18n="calcTitle">Прогноз срока и курс ЦБ</h2>
-          <input id="monthly-input" type="number" step="100" min="1" data-i18n-placeholder="monthlyPlaceholder"
-            placeholder="Взнос в мес. ₽ (пусто = авто по среднему)" />
-          <button type="submit" class="btn-secondary" data-i18n="calcBtn">
-            Рассчитать срок
-          </button>
-          <p id="calc-output" class="muted-note"></p>
-        </form>
-      </section>
-
-      <div id="toast" class="toast hidden"></div>
-
-      <section id="goals-list" class="goals-grid"></section>
-    </main>
-
-    <footer id="status-bar" class="statusbar">
-      <span id="status-left">Целей: 0</span>
-      <span id="status-center">Накоплено: 0 / 0 ₽ (0%)</span>
-      <span id="status-right">ЦБ РФ: 1$ = — ₽ • 1€ = — ₽</span>
-    </footer>
-  </div>
+        <div class="stats" id="calcOut"></div>
+        <div class="foot-line">
+          <span class="chip" id="calcCached" hidden data-i18n="cached_rates"></span>
+          <button type="button" class="link" id="refreshRates"><svg class="ic sm">
+              <use href="#i-refresh" />
+            </svg><span data-i18n="refresh_rates"></span></button>
+        </div>
+      </div>
+    </section>
+    ​
+    <section>
+      <h2 class="sec" data-i18n="goals"></h2>
+      <div class="grid" id="grid"></div>
+      <div class="empty" id="empty" hidden>
+        <svg class="ic xl">
+          <use href="#i-target" />
+        </svg>
+        <h3 data-i18n="empty_t"></h3>
+        <p class="muted" data-i18n="empty_d"></p>
+        <button type="button" class="btn primary" data-open="add"><svg class="ic">
+            <use href="#i-plus" />
+          </svg><span data-i18n="new_goal"></span></button>
+      </div>
+    </section>
+  </main>
+  ​
+  <!-- Add goal -->
+  <dialog id="dlgAdd">
+    <form id="addForm" novalidate>
+      <div class="dh">
+        <h3 data-i18n="new_goal"></h3><button type="button" class="icon" data-close aria-label="Close"><svg class="ic">
+            <use href="#i-x" />
+          </svg></button>
+      </div>
+      <label class="field"><span data-i18n="name_l"></span><input id="addName" autocomplete="off"
+          data-i18n-ph="name_ph"></label>
+      <div class="two">
+        <label class="field"><span data-i18n="price_l"></span><input id="addPrice" inputmode="decimal"
+            autocomplete="off" placeholder="0"></label>
+        <label class="field"><span data-i18n="url_l"></span><input id="addUrl" type="url" inputmode="url"
+            autocomplete="off" autocapitalize="off" placeholder="https://"></label>
+      </div>
+      <p class="hint" data-i18n="add_hint"></p>
+      <div class="df"><button type="button" class="btn ghost" data-close data-i18n="cancel"></button><button
+          type="submit" class="btn primary" id="addBtn"><span data-i18n="add_btn"></span></button></div>
+    </form>
+  </dialog>
+  ​
+  <!-- Deposit / withdraw -->
+  <dialog id="dlgMoney">
+    <form id="moneyForm" novalidate>
+      <div class="dh">
+        <h3 id="moneyTitle"></h3><button type="button" class="icon" data-close aria-label="Close"><svg class="ic">
+            <use href="#i-x" />
+          </svg></button>
+      </div>
+      <label class="field"><span data-i18n="amount"></span><input id="moneyAmount" inputmode="decimal"
+          autocomplete="off" placeholder="0"></label>
+      <div class="seg full" id="curSeg" role="group">
+        <button type="button" data-cur="RUB" class="on">₽ RUB</button><button type="button" data-cur="USD">$
+          USD</button><button type="button" data-cur="EUR">€ EUR</button>
+      </div>
+      <p class="hint" id="moneyHave"></p>
+      <div class="df"><button type="button" class="btn ghost" data-close data-i18n="cancel"></button><button
+          type="submit" class="btn primary" id="moneyBtn"><span id="moneyLbl"></span></button></div>
+    </form>
+  </dialog>
+  ​
+  <!-- Price & link -->
+  <dialog id="dlgPrice">
+    <div class="dh">
+      <h3 data-i18n="price_title"></h3><button type="button" class="icon" data-close aria-label="Close"><svg class="ic">
+          <use href="#i-x" />
+        </svg></button>
+    </div>
+    <form id="priceForm" novalidate>
+      <label class="field"><span data-i18n="manual"></span>
+        <span class="row"><input id="priceVal" class="grow" inputmode="decimal" autocomplete="off"
+            placeholder="0"><button class="btn soft" type="submit" id="priceBtn" data-i18n="save_price"></button></span>
+      </label>
+    </form>
+    <form id="urlForm" novalidate>
+      <label class="field"><span data-i18n="from_site"></span>
+        <span class="row"><input id="priceUrl" class="grow" type="url" inputmode="url" autocomplete="off"
+            autocapitalize="off" placeholder="https://"><button class="btn soft" type="submit" id="urlBtn"><span
+              data-i18n="fetch_btn"></span></button></span>
+      </label>
+    </form>
+  </dialog>
+  ​
+  <!-- Delete -->
+  <dialog id="dlgDelete">
+    <div class="dh">
+      <h3 data-i18n="del_title"></h3>
+    </div>
+    <p class="muted" id="delText"></p>
+    <div class="df"><button type="button" class="btn ghost" data-close data-i18n="cancel"></button><button type="button"
+        class="btn danger" id="delBtn"><svg class="ic">
+          <use href="#i-trash" />
+        </svg><span data-i18n="del_btn"></span></button></div>
+  </dialog>
+  ​
+  <!-- Sync -->
+  <dialog id="dlgSync">
+    <form id="syncForm" novalidate>
+      <div class="dh">
+        <h3 data-i18n="sync_title"></h3><button type="button" class="icon" data-close aria-label="Close"><svg
+            class="ic">
+            <use href="#i-x" />
+          </svg></button>
+      </div>
+      <p class="muted" data-i18n="sync_hint"></p>
+      <label class="field"><span>Supabase URL</span><input id="sbUrl" type="url" inputmode="url" autocomplete="off"
+          autocapitalize="off" placeholder="https://xxxx.supabase.co"></label>
+      <label class="field"><span>Supabase Key</span><input id="sbKey" type="password" autocomplete="off"
+          autocapitalize="off" placeholder="anon key"></label>
+      <label class="field"><span data-i18n="room"></span><input id="sbRoom" autocomplete="off" autocapitalize="off"
+          placeholder="my-room"></label>
+      <div class="df split">
+        <button type="button" class="btn soft" id="pushBtn"><svg class="ic">
+            <use href="#i-up" />
+          </svg><span data-i18n="push"></span></button>
+        <button type="button" class="btn soft" id="pullBtn"><svg class="ic">
+            <use href="#i-down" />
+          </svg><span data-i18n="pull"></span></button>
+      </div>
+      <p class="hint" data-i18n="pull_warn"></p>
+    </form>
+  </dialog>
+  ​
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <script src="main.js"></script>
 </body>
 
 </html>
