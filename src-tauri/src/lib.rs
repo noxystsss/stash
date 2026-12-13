@@ -214,6 +214,7 @@ async fn add_goal(
     state: State<'_, AppState>,
     name: String,
     price_rub: Option<f64>,
+    currency: Option<String>,
     url: Option<String>,
 ) -> Result<String, String> {
     let clean_name = name.trim().to_string();
@@ -235,15 +236,14 @@ async fn add_goal(
                     "Цена должна быть корректным числом больше нуля",
                 ));
             }
-            p
+            let curr = currency.unwrap_or_else(|| String::from("RUB"));
+            to_rub(p, &curr, (usd_rate, eur_rate))
         }
         (None, Some(link)) => {
             parser::fetch_price_from_url(&app, &state.http_client, link, usd_rate, eur_rate).await?
         }
         (None, None) => {
-            return Err(String::from(
-                "Укажите цену в рублях или вставьте ссылку на товар",
-            ));
+            return Err(String::from("Укажите цену или вставьте ссылку на товар"));
         }
     };
 
@@ -427,6 +427,10 @@ async fn delete_goal(state: State<'_, AppState>, id: String) -> Result<String, S
         let mut data = state.data.lock().map_err(|e| e.to_string())?;
         let prev_len = data.goals.len();
         data.goals.retain(|g| g.id != id);
+        if data.goals.is_empty() {
+            data.cashflow_log.clear();
+        }
+
         if data.goals.len() == prev_len {
             return Err(String::from("Цель не найдена"));
         }

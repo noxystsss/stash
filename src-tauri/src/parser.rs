@@ -121,7 +121,7 @@ fn extract_price_from_html(html: &str, rate_usd: f64, rate_eur: f64) -> Option<f
 #[cfg(desktop)]
 async fn fetch_html_via_webview(app: &tauri::AppHandle, url: &str) -> Result<String, String> {
     use std::time::Duration;
-    use tauri::{Listener, Manager, WebviewUrl, WebviewWindowBuilder};
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
     use tokio::sync::oneshot;
     use uuid::Uuid;
 
@@ -130,52 +130,96 @@ async fn fetch_html_via_webview(app: &tauri::AppHandle, url: &str) -> Result<Str
         .map_err(|e| format!("Некорректный URL для WebView: {}", e))?;
 
     let label = format!("parser_{}", Uuid::new_v4().simple());
-    let event_name = format!("scraped_{}", label);
-    let (tx, rx) = oneshot::channel::<String>();
-    let tx_mutex = std::sync::Mutex::new(Some(tx));
+    let (tx, mut rx) = oneshot::channel::<String>();
+    let tx_title = std::sync::Mutex::new(Some(tx));
 
-    let listener_id = app.listen(event_name.clone(), move |event| {
-        if let Some(sender) = tx_mutex.lock().ok().and_then(|mut g| g.take()) {
-            let _ = sender.send(event.payload().to_string());
+    let block_geo_script = r#"
+        if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition = function() {};
+            navigator.geolocation.watchPosition = function() { return 0; };
         }
-    });
-
-    let init_script = format!(
-        r#"
-        window.addEventListener('DOMContentLoaded', () => {{
-            setTimeout(() => {{
-                if (window.__TAURI_INTERNALS__) {{
-                    window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {{
-                        event: '{}',
-                        payload: document.documentElement.outerHTML
-                    }});
-                }}
-            }}, 3500);
-        }});
-        "#,
-        event_name
-    );
+        if (navigator.permissions && navigator.permissions.query) {
+            const origQuery = navigator.permissions.query.bind(navigator.permissions);
+            navigator.permissions.query = (p) => p && p.name === 'geolocation'
+                ? Promise.resolve({ state: 'denied' })
+                : origQuery(p);
+        }
+    "#;
 
     let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(parsed_url))
         .visible(false)
-        .initialization_script(&init_script)
+        .initialization_script(block_geo_script)
+        .on_document_title_changed(move |_win, new_title| {
+            if let Some(p) = new_title.strip_prefix("STASH_PRICE:") {
+                if !p.is_empty() {
+                    if let Some(sender) = tx_title.lock().ok().and_then(|mut g| g.take()) {
+                        let _ = sender.send(p.to_string());
+                    }
+                }
+            }
+        })
         .build()
         .map_err(|e| format!("Не удалось запустить фоновый WebView: {}", e))?;
 
-    let result = tokio::time::timeout(Duration::from_secs(12), rx).await;
+    let mut found_price = None;
 
-    app.unlisten(listener_id);
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+
+        if let Ok(p) = rx.try_recv() {
+            found_price = Some(p);
+            break;
+        }
+
+        let js = r#"
+            (() => {
+                try {
+                    let price = '';
+                    const meta = document.querySelector('meta[property*="price"], meta[itemprop="price"], [itemprop="price"]');
+                    if (meta) {
+                        price = meta.getAttribute('content') || meta.innerText || '';
+                    }
+                    if (!price) {
+                        const scripts = Array.from(document.querySelectorAll('script[type="application/ld+json"]'));
+                        for (const s of scripts) {
+                            const m = s.textContent.match(/"(?:finalPrice|salePrice|price)"\s*:\s*"?(\d[\d\s.,]*)/);
+                            if (m && m[1]) { price = m[1]; break; }
+                        }
+                    }
+                    if (!price && document.body) {
+                        const text = document.body.innerText.replace(/\u00a0/g, ' ');
+                        const m = text.match(/(\d{1,3}(?: \d{3})+|\d{3,7})(?:[.,]\d{1,2})?\s*₽/);
+                        if (m && m[1]) price = m[1];
+                    }
+                    const clean = price.replace(/[^\d.,]/g, '');
+                    if (clean.length >= 2) {
+                        document.title = 'STASH_PRICE:' + clean;
+                    }
+                } catch (e) {}
+            })();
+        "#;
+
+        if let Some(win) = app.get_webview_window(&label) {
+            let _ = win.eval(js);
+        }
+    }
+
+    if found_price.is_none() {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if let Ok(p) = rx.try_recv() {
+            found_price = Some(p);
+        }
+    }
+
     if let Some(win) = app.get_webview_window(&label) {
         let _ = win.close();
     } else {
         let _ = window.close();
     }
 
-    match result {
-        Ok(Ok(raw_json_payload)) => {
-            serde_json::from_str::<String>(&raw_json_payload).or(Ok(raw_json_payload))
-        }
-        _ => Err(String::from("Таймаут загрузки страницы в фоновом WebView")),
+    match found_price {
+        Some(p) => Ok(format!(r#"<meta itemprop="price" content="{}">"#, p)),
+        None => Err(String::from("Не удалось найти цену на странице — укажите её вручную")),
     }
 }
 

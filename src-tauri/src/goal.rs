@@ -119,12 +119,21 @@ impl Goal {
             _ => return Err(format!("Неподдерживаемая валюта: {}", currency)),
         };
 
-        if amount_in_rub - total_rub > 1e-4 {
+                if amount_in_rub - total_rub > 0.5 {
             return Err(format!(
                 "Недостаточно средств на балансе цели (доступно эквивалент {:.0} ₽)",
                 total_rub
             ));
         }
+
+        if (amount_in_rub - total_rub).abs() <= 0.5 {
+            self.saved_rub = 0.0;
+            self.saved_usd = 0.0;
+            self.saved_eur = 0.0;
+            self.sync_status(rate_usd, rate_eur);
+            return Ok(());
+        }
+
 
         match curr.as_str() {
             "RUB" if self.saved_rub + 1e-4 >= amount => {

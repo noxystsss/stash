@@ -68,6 +68,10 @@
     <div class="wrap bar-in">
       <div class="logo"><span class="mark"></span>stash</div>
       <div class="bar-actions">
+        <div class="seg" id="themeSeg" role="group" aria-label="Theme">
+          <button type="button" data-theme="mono" data-i18n="th_mono">Тёмная</button>
+          <button type="button" data-theme="light" data-i18n="th_light">Светлая</button>
+        </div>
         <div class="seg lang" role="group" aria-label="Language">
           <button type="button" data-lang="ru">RU</button>
           <button type="button" data-lang="en">EN</button>
@@ -138,12 +142,19 @@
       </div>
       <label class="field"><span data-i18n="name_l"></span><input id="addName" autocomplete="off"
           data-i18n-ph="name_ph"></label>
-      <div class="two">
-        <label class="field"><span data-i18n="price_l"></span><input id="addPrice" inputmode="decimal"
-            autocomplete="off" placeholder="0"></label>
-        <label class="field"><span data-i18n="url_l"></span><input id="addUrl" type="url" inputmode="url"
-            autocomplete="off" autocapitalize="off" placeholder="https://"></label>
-      </div>
+      
+        <label class="field"><span data-i18n="price_l"></span>
+          <div class="row">
+            <input id="addPrice" class="grow" type="text" inputmode="decimal" placeholder="120 000" />
+            <div class="seg" id="addCurSeg" role="group" aria-label="Price currency">
+              <button type="button" data-add-cur="RUB" class="on">₽</button>
+              <button type="button" data-add-cur="USD">$</button>
+              <button type="button" data-add-cur="EUR">€</button>
+            </div>
+          </div>
+          <label class="field"><span data-i18n="url_l"></span><input id="addUrl" type="url" inputmode="url"
+              autocomplete="off" autocapitalize="off" placeholder="https://"></label>
+      
       <p class="hint" data-i18n="add_hint"></p>
       <div class="df"><button type="button" class="btn ghost" data-close data-i18n="cancel"></button><button
           type="submit" class="btn primary" id="addBtn"><span data-i18n="add_btn"></span></button></div>
@@ -233,7 +244,7 @@
   </dialog>
   ​
   <div class="toasts" id="toasts" aria-live="polite"></div>
-  <script src="main.js"></script>
+  <script type="module" src="main.js" defer></script>
 </body>
 
 </html>

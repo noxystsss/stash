@@ -2,15 +2,16 @@
 /* ───────── i18n ───────── */
 const I18N = {
   ru: {
+    th_mono: 'Тёмная', th_light: 'Светлая',
     sync: 'Синхронизация', new_goal: 'Новая цель', saved_so_far: 'Накоплено',
-    of_target: 'из {t} · активных целей: {n}', forecast_title: 'Когда доберу?',
+    of_target: 'из {t} · активных целей: {n}', forecast_title: 'Когда накоплю?',
     monthly_label: 'Откладываю в месяц, ₽', monthly_ph: 'Авто — по вашей истории', calc: 'Рассчитать',
     st_left: 'Осталось', st_pace: 'Темп в месяц', st_time: 'Срок', auto: 'авто',
     cached_rates: 'курс из кэша', refresh_rates: 'Обновить курсы', goals: 'Цели',
     empty_t: 'Пока пусто', empty_d: 'Добавьте первую цель — достаточно названия, цены или ссылки на товар.',
     deposit: 'Пополнить', withdraw: 'Снять', saved: 'Накоплено', left: 'Осталось', reached: 'Достигнута',
     refresh_price: 'Обновить цену с сайта', add_link: 'Указать ссылку на товар', price_link: 'Цена и ссылка', del: 'Удалить цель',
-    name_l: 'Название', name_ph: 'Например, MacBook Air', price_l: 'Цена, ₽', url_l: 'Ссылка на товар',
+    name_l: 'Название', name_ph: 'Например, MacBook', price_l: 'Цена', url_l: 'Ссылка на товар',
     add_hint: 'Введите цену, ссылку или оба поля. Если указана только ссылка, цену найдём на сайте сами.',
     add_btn: 'Добавить цель', cancel: 'Отмена',
     dep_title: 'Пополнить «{n}»', wd_title: 'Снять с «{n}»', amount: 'Сумма', have: 'Сейчас на цели: {s}',
@@ -25,6 +26,7 @@ const I18N = {
     e_tauri: 'Не найден Tauri API', y: 'г', mo: 'мес', over10: 'Больше 10 лет', all_set: 'Всё накоплено', no_pace: 'Нужны пополнения',
   },
   en: {
+    th_indigo: 'Indigo', th_mono: 'Mono', th_light: 'Light',
     sync: 'Sync', new_goal: 'New goal', saved_so_far: 'Saved so far',
     of_target: 'of {t} · {n} active goals', forecast_title: 'When will I get there?',
     monthly_label: 'Saving per month, ₽', monthly_ph: 'Auto — from your history', calc: 'Calculate',
@@ -33,7 +35,7 @@ const I18N = {
     empty_t: 'Nothing here yet', empty_d: 'Add your first goal — a name plus a price or a product link is enough.',
     deposit: 'Add money', withdraw: 'Take out', saved: 'Saved', left: 'Left', reached: 'Reached',
     refresh_price: 'Update price from site', add_link: 'Add product link', price_link: 'Price & link', del: 'Delete goal',
-    name_l: 'Name', name_ph: 'e.g. MacBook Air', price_l: 'Price, ₽', url_l: 'Product link',
+    name_l: 'Name', name_ph: 'e.g. MacBook', price_l: 'Price', url_l: 'Product link',
     add_hint: 'Enter a price, a link, or both. With only a link, we’ll find the price on the site.',
     add_btn: 'Add goal', cancel: 'Cancel',
     dep_title: 'Add money to “{n}”', wd_title: 'Take out of “{n}”', amount: 'Amount', have: 'Currently saved: {s}',
@@ -53,18 +55,135 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const store = {
   get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
-  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { } },
 };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ICON = n => `<svg class="ic"><use href="#i-${n}"/></svg>`;
 let lang = store.get('stash.lang', (navigator.language || '').startsWith('ru') ? 'ru' : 'en');
+let theme = store.get('stash.theme', 'mono');
+function applyTheme() {
+  document.documentElement.setAttribute('data-theme', theme);
+  $$('[data-theme]').forEach(b => b.classList.toggle('on', b.dataset.theme === theme));
+}
 const t = (k, v = {}) => (I18N[lang][k] ?? k).replace(/\{(\w+)\}/g, (_, x) => v[x] ?? '');
 const nf = () => new Intl.NumberFormat(lang === 'ru' ? 'ru-RU' : 'en-US', { maximumFractionDigits: 0 });
 const rub = n => nf().format(Math.round(n || 0)) + ' ₽';
+const webFallback = (() => {
+  const KEY = 'stash.web.data';
+  const load = () => {
+    try { return JSON.parse(localStorage.getItem(KEY)) || { goals: [], last_rates: [82.0, 90.0], rates_updated_at: 0, cashflow_log: [] }; }
+    catch { return { goals: [], last_rates: [82.0, 90.0], rates_updated_at: 0, cashflow_log: [] }; }
+  };
+  const save = d => { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {} };
+  const toRub = (a, c, r) => c === 'USD' ? a * r[0] : c === 'EUR' ? a * r[1] : a;
+  const savedOf = (g, r) => (g.saved_rub || 0) + (g.saved_usd || 0) * r[0] + (g.saved_eur || 0) * r[1];
+  const syncStatus = (g, r) => { g.status = (g.price_rub - savedOf(g, r)) <= 0.5 ? 'Completed' : 'Active'; };
+
+  return async (cmd, args = {}) => {
+    const d = load(), r = d.last_rates || [82.0, 90.0];
+    if (cmd === 'get_goals') return d.goals;
+    if (cmd === 'get_status_summary') {
+      let target = 0, saved = 0, active = 0;
+      for (const g of d.goals) {
+        if (g.status === 'Active') active++;
+        target += g.price_rub;
+        saved += Math.min(g.price_rub, savedOf(g, r));
+      }
+      return { total_goals: d.goals.length, active_goals: active, total_target_rub: target, total_saved_rub: saved, overall_percent: target > 0 ? (saved / target) * 100 : 0, usd_rate: r[0], eur_rate: r[1] };
+    }
+    if (cmd === 'add_goal') {
+      if (!args.priceRub) throw 'На iPhone укажите цену вручную (парсер сайтов работает в версии для ПК)';
+      const price = toRub(args.priceRub, args.currency || 'RUB', r);
+      d.goals.push({ id: crypto.randomUUID(), name: args.name, price_rub: price, url: args.url || null, saved_rub: 0, saved_eur: 0, saved_usd: 0, status: 'Active' });
+      save(d); return 'OK';
+    }
+    if (cmd === 'deposit_goal') {
+      const g = d.goals.find(x => x.id === args.id); if (!g) throw 'Цель не найдена';
+      if (args.currency === 'USD') g.saved_usd += args.amount;
+      else if (args.currency === 'EUR') g.saved_eur += args.amount;
+      else g.saved_rub += args.amount;
+      syncStatus(g, r);
+      d.cashflow_log.push({ amount_rub: toRub(args.amount, args.currency, r), timestamp_secs: Math.floor(Date.now() / 1000) });
+      save(d); return 'OK';
+    }
+    if (cmd === 'withdraw_goal') {
+      const g = d.goals.find(x => x.id === args.id); if (!g) throw 'Цель не найдена';
+      const total = savedOf(g, r), need = toRub(args.amount, args.currency, r);
+      if (need - total > 0.5) throw `Недостаточно средств (доступно ${Math.round(total)} ₽)`;
+      if (Math.abs(need - total) <= 0.5) { g.saved_rub = g.saved_usd = g.saved_eur = 0; }
+      else {
+        let left = need;
+        const tR = Math.min(g.saved_rub, left); g.saved_rub -= tR; left -= tR;
+        if (left > 0 && r[0] > 0) { const tU = Math.min(g.saved_usd, left / r[0]); g.saved_usd -= tU; left -= tU * r[0]; }
+        if (left > 0 && r[1] > 0) { const tE = Math.min(g.saved_eur, left / r[1]); g.saved_eur -= tE; }
+      }
+      syncStatus(g, r);
+      d.cashflow_log.push({ amount_rub: -need, timestamp_secs: Math.floor(Date.now() / 1000) });
+      save(d); return 'OK';
+    }
+    if (cmd === 'update_goal_price') {
+      const g = d.goals.find(x => x.id === args.id); if (!g) throw 'Цель не найдена';
+      g.price_rub = args.newPriceRub; syncStatus(g, r); save(d); return 'OK';
+    }
+    if (cmd === 'refresh_goal_price_by_url') throw 'Автопарсинг по ссылке доступен в версии для Windows';
+    if (cmd === 'delete_goal') {
+      d.goals = d.goals.filter(x => x.id !== args.id);
+      if (!d.goals.length) d.cashflow_log = [];
+      save(d); return 'OK';
+    }
+    if (cmd === 'calculate_goal') {
+      let cached = false;
+      if (args.forceRefresh || Date.now() / 1000 - (d.rates_updated_at || 0) > 7200) {
+        try {
+          const res = await fetch('https://cbr-xml-daily.ru/daily_json.js').then(x => x.json());
+          d.last_rates = [res.Valute.USD.Value, res.Valute.EUR.Value];
+          d.rates_updated_at = Math.floor(Date.now() / 1000);
+          d.goals.forEach(g => syncStatus(g, d.last_rates));
+          save(d);
+        } catch { cached = true; }
+      }
+      const nr = d.last_rates;
+      let rem = 0, sav = 0;
+      for (const g of d.goals) { const l = Math.max(0, g.price_rub - savedOf(g, nr)); rem += l; sav += g.price_rub - l; }
+      let pace = args.monthly > 0 ? args.monthly : 0, auto = false;
+      if (!pace) {
+        auto = true;
+        const net = d.cashflow_log.reduce((s, e) => s + e.amount_rub, 0);
+        if (net > 0) {
+          const first = Math.min(...d.cashflow_log.map(e => e.timestamp_secs));
+          const mos = Math.max(1, (Date.now() / 1000 - first) / (30 * 86400));
+          pace = net / mos;
+        } else pace = sav;
+      }
+      const months = pace > 0 ? Math.ceil(rem / pace) : 0;
+      return { total_goals: d.goals.length, remaining_rub: rem, effective_monthly_rub: pace, is_auto_pace: auto, months_needed: months, is_over_ten_years: months > 120, usd_rate: nr[0], eur_rate: nr[1], is_cached_rates: cached };
+    }
+    if (cmd === 'sync_cloud_push') {
+      const res = await fetch(`${args.supabaseUrl.replace(/\/$/, '')}/rest/v1/stash_rooms?on_conflict=room_code`, {
+        method: 'POST',
+        headers: { apikey: args.supabaseKey, Authorization: `Bearer ${args.supabaseKey}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
+        body: JSON.stringify({ room_code: args.roomCode, payload: d })
+      });
+      if (!res.ok) throw `Ошибка Supabase: ${res.status}`;
+      return 'OK';
+    }
+    if (cmd === 'sync_cloud_pull') {
+      const res = await fetch(`${args.supabaseUrl.replace(/\/$/, '')}/rest/v1/stash_rooms?room_code=eq.${encodeURIComponent(args.roomCode)}&select=room_code,payload`, {
+        headers: { apikey: args.supabaseKey, Authorization: `Bearer ${args.supabaseKey}` }
+      });
+      if (!res.ok) throw `Ошибка Supabase: ${res.status}`;
+      const rows = await res.json();
+      if (!rows.length) throw 'Комната не найдена';
+      save(rows[0].payload); return 'OK';
+    }
+  };
+})();
+
 const invoke = (cmd, args) => {
   const fn = window.__TAURI__?.core?.invoke;
-  return fn ? fn(cmd, args) : Promise.reject(t('e_tauri'));
+  return fn ? fn(cmd, args) : webFallback(cmd, args);
 };
+
 /* Parses "12 500,50" → 12500.5; returns null for empty, NaN for garbage */
 const num = v => {
   const s = String(v ?? '').trim().replace(/\s/g, '').replace(',', '.');
@@ -196,7 +315,7 @@ function renderCalc() {
 async function refresh() {
   [goals, sum] = await Promise.all([invoke('get_goals'), invoke('get_status_summary')]);
   render();
-  runCalc(false).catch(() => {});
+  runCalc(false).catch(() => { });
 }
 async function runCalc(force, validate = false) {
   const raw = num($('#monthly').value);
@@ -205,7 +324,7 @@ async function runCalc(force, validate = false) {
   renderCalc();
 }
 /* ───────── dialogs ───────── */
-let ctx = { id: null, mode: 'deposit', cur: 'RUB' };
+let ctx = { id: null, mode: 'deposit', cur: 'RUB', addCur: 'RUB' };
 const goal = id => goals.find(g => g.id === id);
 const openDlg = d => { closeMenus(); d.showModal(); };
 const closeDlg = d => d.close();
@@ -220,7 +339,13 @@ document.addEventListener('click', e => {
   if (!e.target.closest('.menu')) closeMenus();
 });
 function closeMenus() { $$('.menu.open').forEach(m => m.classList.remove('open')); }
-function openAdd() { $('#addForm').reset(); openDlg($('#dlgAdd')); setTimeout(() => $('#addName').focus({ preventScroll: true }), 80); }
+function openAdd() {
+  $('#addForm').reset();
+  ctx.addCur = 'RUB';
+  $$('#addCurSeg button').forEach(b => b.classList.toggle('on', b.dataset.addCur === 'RUB'));
+  openDlg($('#dlgAdd'));
+  setTimeout(() => $('#addName').focus({ preventScroll: true }), 80);
+}
 function openMoney(id, mode) {
   const g = goal(id); if (!g) return;
   ctx = { id, mode, cur: 'RUB' };
@@ -255,6 +380,9 @@ $('#grid').addEventListener('click', e => {
 $('#openAdd').onclick = openAdd;
 $('#openSync').onclick = () => openDlg($('#dlgSync'));
 $$('[data-lang]').forEach(b => b.onclick = () => { lang = b.dataset.lang; store.set('stash.lang', lang); applyLang(); });
+$$('[data-theme]').forEach(b => b.onclick = () => { theme = b.dataset.theme; store.set('stash.theme', theme); applyTheme(); });
+$$('#addCurSeg button').forEach(b => b.onclick = () => { ctx.addCur = b.dataset.addCur; $$('#addCurSeg button').forEach(x => x.classList.toggle('on', x === b)); });
+
 $$('#curSeg button').forEach(b => b.onclick = () => { ctx.cur = b.dataset.cur; $$('#curSeg button').forEach(x => x.classList.toggle('on', x === b)); });
 $('#addForm').onsubmit = e => {
   e.preventDefault();
@@ -263,7 +391,7 @@ $('#addForm').onsubmit = e => {
   if (p !== null && !okNum(p)) return toast(t('e_price'), 'err');
   if (rawUrl && url === undefined) return toast(t('e_url'), 'err');
   busy($('#addBtn'), async () => {
-    await invoke('add_goal', { name, priceRub: p, url: url || null });
+    await invoke('add_goal', { name, priceRub: p, currency: ctx.addCur, url: url || null });
     closeDlg($('#dlgAdd')); toast(t('t_added')); await refresh();
   });
 };
@@ -318,5 +446,6 @@ function syncArgs() {
 $('#pushBtn').onclick = e => { const a = syncArgs(); if (a) busy(e.currentTarget, async () => { await invoke('sync_cloud_push', a); toast(t('t_push')); }); };
 $('#pullBtn').onclick = e => { const a = syncArgs(); if (a) busy(e.currentTarget, async () => { await invoke('sync_cloud_pull', a); seen.clear(); await refresh(); toast(t('t_pull')); }); };
 /* ───────── boot ───────── */
+applyTheme();
 applyLang();
 refresh().catch(fail);
