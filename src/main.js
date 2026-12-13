@@ -74,7 +74,7 @@ const webFallback = (() => {
     try { return JSON.parse(localStorage.getItem(KEY)) || { goals: [], last_rates: [82.0, 90.0], rates_updated_at: 0, cashflow_log: [] }; }
     catch { return { goals: [], last_rates: [82.0, 90.0], rates_updated_at: 0, cashflow_log: [] }; }
   };
-  const save = d => { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {} };
+  const save = d => { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch { } };
   const toRub = (a, c, r) => c === 'USD' ? a * r[0] : c === 'EUR' ? a * r[1] : a;
   const savedOf = (g, r) => (g.saved_rub || 0) + (g.saved_usd || 0) * r[0] + (g.saved_eur || 0) * r[1];
   const syncStatus = (g, r) => { g.status = (g.price_rub - savedOf(g, r)) <= 0.5 ? 'Completed' : 'Active'; };
@@ -135,7 +135,7 @@ const webFallback = (() => {
       let cached = false;
       if (args.forceRefresh || Date.now() / 1000 - (d.rates_updated_at || 0) > 7200) {
         try {
-          const res = await fetch('https://cbr-xml-daily.ru/daily_json.js').then(x => x.json());
+          const res = await fetch('https://www.cbr-xml-daily.ru/daily_json.js').then(x => x.json());
           d.last_rates = [res.Valute.USD.Value, res.Valute.EUR.Value];
           d.rates_updated_at = Math.floor(Date.now() / 1000);
           d.goals.forEach(g => syncStatus(g, d.last_rates));
@@ -315,8 +315,11 @@ function renderCalc() {
 async function refresh() {
   [goals, sum] = await Promise.all([invoke('get_goals'), invoke('get_status_summary')]);
   render();
-  runCalc(false).catch(() => { });
+  await runCalc(false).catch(() => { });
+  sum = await invoke('get_status_summary');
+  render();
 }
+
 async function runCalc(force, validate = false) {
   const raw = num($('#monthly').value);
   if (raw !== null && !okNum(raw)) { if (validate) toast(t('e_monthly'), 'err'); return; }
